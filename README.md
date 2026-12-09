@@ -282,6 +282,25 @@ from confingy import lazy
 lazy(Foo)(1.0)
 ```
 
+To constrain values beyond their type, annotate arguments with Pydantic's [`Field`](https://docs.pydantic.dev/latest/concepts/fields/) via `typing.Annotated`. Constraints are checked whenever the arguments are: on construction, `.lazy()`, `confingy.lazy()`, and when setting an argument on a `Lazy`.
+
+```python
+from typing import Annotated
+
+from pydantic import Field
+
+
+@track
+class Trainer:
+    def __init__(self, epochs: Annotated[int, Field(gt=0)]):
+        self.epochs = epochs
+
+# This raises an error
+Trainer(0)
+# ValidationError: Validation failed for Trainer:
+#   • Field 'epochs': Input should be greater than 0 (got 0)
+```
+
 For validating configuration dataclasses, you can use [Pydantic dataclasses](https://docs.pydantic.dev/latest/concepts/dataclasses/) in order to get validation. Note the usage of `arbitrary_types_allowed=True` to support custom classes in the dataclass.
 
 ```python
