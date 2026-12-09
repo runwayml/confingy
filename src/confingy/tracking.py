@@ -234,7 +234,7 @@ def _build_validation_model(cls: type[Any]) -> type[BaseModel]:
     from typing import get_type_hints
 
     init_signature = inspect.signature(cls.__init__)
-    hints = get_type_hints(cls.__init__, include_extras=False)
+    hints = get_type_hints(cls.__init__, include_extras=True)
 
     fields: dict[str, tuple[Any, Any]] = {}
     accepts_var_keyword = False

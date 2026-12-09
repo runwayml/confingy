@@ -2,8 +2,12 @@
 Example of using Pydantic dataclasses for validation with confingy.
 
 Shows how Pydantic dataclasses work seamlessly with confingy's lazy loading
-and serialization, with validation happening at creation time.
+and serialization, with validation happening at creation time. Also shows how
+to put the same Field constraints directly on a tracked class's constructor
+arguments with `typing.Annotated`.
 """
+
+from typing import Annotated
 
 from pydantic import Field
 from pydantic.dataclasses import dataclass
@@ -63,6 +67,19 @@ class Trainer:
         print(f"  Model layers: {self.model.layers}")
 
 
+# Constraints can also go directly on a tracked class's constructor arguments,
+# without a wrapper dataclass
+@track
+class LRScheduler:
+    def __init__(
+        self,
+        warmup_steps: Annotated[int, Field(ge=0)],
+        decay: Annotated[float, Field(gt=0, lt=1.0)] = 0.9,
+    ):
+        self.warmup_steps = warmup_steps
+        self.decay = decay
+
+
 def main():
     print("=" * 70)
     print("PYDANTIC VALIDATION WITH CONFINGY")
@@ -87,8 +104,20 @@ def main():
     model_config = ModelConfig(hidden_dims=[256, 128, 64], dropout_rate=0.2)
     print("✓ Valid model config created")
 
-    # 2. Use with lazy loading
-    print("\n2. Using with lazy loading...")
+    # 2. Constrain tracked constructor arguments directly
+    print("\n2. Constraining tracked constructor arguments...")
+
+    _ = LRScheduler(warmup_steps=100, decay=0.95)
+    print("✓ Valid scheduler created")
+
+    # Constraints are checked for lazy objects too, before instantiation
+    try:
+        _ = LRScheduler.lazy(warmup_steps=-1)  # < 0 - invalid!
+    except Exception as e:
+        print(f"✓ Invalid lazy scheduler rejected: {str(e)[:60]}...")
+
+    # 3. Use with lazy loading
+    print("\n3. Using with lazy loading...")
 
     # Create components with lazy instantiation
     model = Model(config=model_config)
@@ -102,8 +131,8 @@ def main():
     assert isinstance(trainer.model.config, ModelConfig)
     print("✓ Configs preserved as dataclasses through lazy")
 
-    # 3. Serialize and load
-    print("\n3. Serializing and loading...")
+    # 4. Serialize and load
+    print("\n4. Serializing and loading...")
 
     config_dict = {
         "training_config": training_config,
@@ -138,7 +167,8 @@ Key benefits of using Pydantic dataclasses with confingy:
 4. **Clear error messages**: Pydantic provides detailed validation errors
 5. **Type safety**: Type hints work correctly throughout
 
-Just use `from pydantic.dataclasses import dataclass` and add Field constraints!
+Just use `from pydantic.dataclasses import dataclass` and add Field constraints,
+or annotate tracked constructor arguments with `Annotated[T, Field(...)]`!
 """)
 
 

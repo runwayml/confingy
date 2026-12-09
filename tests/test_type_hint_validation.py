@@ -2,8 +2,8 @@
 Tests for validating constructor arguments against type hints.
 
 These cover `Lazy[X]` hints (including `Any`, unions, `Optional`, ABCs, and
-Protocols), parameters whose names collide with pydantic `BaseModel`
-attributes, and argument order. They run against a real module written to a
+Protocols), `Annotated` constraints such as `Field(gt=0)`, parameters whose
+names collide with pydantic `BaseModel` attributes, and argument order. They run against a real module written to a
 temporary directory, both with and without `from __future__ import annotations`,
 so classes can also be imported by transpiled code.
 """
@@ -26,7 +26,9 @@ MODULE_SOURCE = dedent(
     """
     from abc import ABC, abstractmethod
     from collections.abc import Iterable
-    from typing import Any, Optional, Protocol, Union
+    from typing import Annotated, Any, Optional, Protocol, Union
+
+    from pydantic import Field
 
     from confingy import Lazy, track
 
@@ -159,6 +161,35 @@ MODULE_SOURCE = dedent(
             self.head = head
             self.estimator = estimator
             self.stack = stack
+
+
+    PositiveInt = Annotated[int, Field(gt=0)]
+
+
+    @track
+    class Constrained:
+        def __init__(
+            self,
+            n: PositiveInt,
+            name: Annotated[str, Field(min_length=2)] = "ab",
+            *sizes: PositiveInt,
+            model_config: Annotated[float, Field(le=1.0)] = 0.5,
+        ):
+            self.n = n
+            self.name = name
+            self.sizes = sizes
+            self.model_config = model_config
+
+
+    @track
+    class ConstrainedHolder:
+        def __init__(
+            self,
+            child: Annotated[Lazy[Encoder], Field(description="the encoder")],
+            children: Annotated[list[Lazy[Encoder]], Field(min_length=1)],
+        ):
+            self.child = child
+            self.children = children
     """
 )
 
@@ -272,6 +303,59 @@ class TestReservedParameterNames:
         assert (dumper.model_dump, dumper.model_validate) == ("yaml", False)
         with pytest.raises(ValidationError, match="model_validate"):
             mod.Dumper(model_validate="not a bool")
+
+
+class TestAnnotatedConstraints:
+    """`Annotated[T, Field(...)]` constraints are enforced, not stripped to `T`."""
+
+    def test_valid_arguments_pass(self, mod):
+        obj = mod.Constrained(1, "abc", 2, 3, model_config=1.0)
+        assert (obj.n, obj.name, obj.sizes, obj.model_config) == (1, "abc", (2, 3), 1.0)
+
+    @pytest.mark.parametrize(
+        ("args", "kwargs", "field"),
+        [
+            ((0,), {}, "n"),
+            ((-5,), {}, "n"),
+            ((1, "a"), {}, "name"),
+            ((1, "ab", 2, 0), {}, "sizes"),
+            ((1,), {"model_config": 2.0}, "model_config"),
+        ],
+    )
+    def test_constraint_violations_are_rejected(self, mod, args, kwargs, field):
+        with pytest.raises(ValidationError, match=field):
+            mod.Constrained(*args, **kwargs)
+        with pytest.raises(ValidationError, match=field):
+            mod.Constrained.lazy(*args, **kwargs)
+
+    def test_lazy_setattr_is_checked_and_rolled_back(self, mod):
+        lazy_obj = mod.Constrained.lazy(1)
+        with pytest.raises(ValidationError, match="n"):
+            lazy_obj.n = 0
+        assert lazy_obj.get_config()["n"] == 1
+
+    def test_disable_validation_skips_constraints(self, mod):
+        from confingy import disable_validation
+
+        with disable_validation():
+            assert mod.Constrained(0).n == 0
+
+    def test_annotated_lazy_hints(self, mod):
+        holder = _no_warnings(
+            lambda: mod.ConstrainedHolder(
+                child=mod.Encoder.lazy(), children=[mod.Encoder.lazy()]
+            )
+        )
+        assert holder.child.get_config() == {"dim": 8}
+        with pytest.raises(ValidationError, match="child"):
+            mod.ConstrainedHolder(child=mod.Encoder(), children=[mod.Encoder.lazy()])
+        with pytest.raises(ValidationError, match="children"):
+            mod.ConstrainedHolder(child=mod.Encoder.lazy(), children=[])
+
+    def test_round_trip(self, mod):
+        obj = mod.Constrained(3, "xyz", 4, model_config=0.25)
+        serialized = serialize_fingy(obj)
+        assert serialize_fingy(deserialize_fingy(serialized)) == serialized
 
 
 def test_arguments_are_stored_in_signature_order():
