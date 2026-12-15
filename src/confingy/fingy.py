@@ -110,6 +110,19 @@ def load_fingy(filename: str, strict: bool = True) -> Any:
     return deserialize_fingy(data, strict=strict)
 
 
+def _format_enum_ref(prefix: str, data: dict[str, Any]) -> str:
+    """Format a serialized enum dict for prettification or transpilation."""
+    if SerializationKeys.VALUE in data:
+        member_name = data.get(SerializationKeys.NAME)
+        if isinstance(member_name, str) and "|" in member_name:
+            parts = member_name.split("|")
+            if all(part.isidentifier() for part in parts):
+                return " | ".join(f"{prefix}.{part}" for part in parts)
+        return f"{prefix}({data[SerializationKeys.VALUE]!r})"
+    member_name = data.get(SerializationKeys.NAME, "unknown")
+    return f"{prefix}.{member_name}"
+
+
 def prettify_fingy(fingy: Any) -> dict[str, Any]:
     """
     Prettify a fingy object.
@@ -251,7 +264,7 @@ def prettify_serialized_fingy(data: Any) -> Any:
 
             # Special handling for enum members
             if data.get(SerializationKeys.ENUM):
-                return f"{module_name}.{class_name}.{data[SerializationKeys.NAME]}"
+                return _format_enum_ref(f"{module_name}.{class_name}", data)
 
             key = f"{module_name}.{class_name}"
 
@@ -588,9 +601,8 @@ class _ConfingyTranspiler:
 
         # Handle enum members early (no constructor call needed)
         if obj.get(SerializationKeys.ENUM):
-            member_name = obj.get(SerializationKeys.NAME, "unknown")
             self._add_import(module_name, class_name)
-            return f"{class_name}.{member_name}"
+            return _format_enum_ref(class_name, obj)
 
         # Handle different confingy object types
         if obj.get(SerializationKeys.DATACLASS) or obj.get(
