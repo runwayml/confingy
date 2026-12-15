@@ -110,6 +110,7 @@ class SerializationKeys:
     OBJECT = "_confingy_object"
     METHOD = "_confingy_method"
     NAME = "_confingy_name"
+    VALUE = "_confingy_value"
     CLASS_HASH = "_confingy_class_hash"
     ENUM = "_confingy_enum"
     TUPLE = "_confingy_tuple"
@@ -268,12 +269,16 @@ class EnumHandler(SerializationHandler):
 
     def serialize(self, obj: Any, context: SerializationContext) -> dict[str, Any]:
         cls = type(obj)
-        return {
+        result = {
             SerializationKeys.CLASS: get_class_name(cls),
             SerializationKeys.MODULE: get_module_name(cls),
             SerializationKeys.ENUM: True,
             SerializationKeys.NAME: obj.name,
         }
+        if obj.name not in cls.__members__:
+            # Combined or empty Flag values have no named member to look up.
+            result[SerializationKeys.VALUE] = obj.value
+        return result
 
     def deserialize(self, data: Any, context: DeserializationContext) -> Any:
         if not isinstance(data, dict):
@@ -289,10 +294,15 @@ class EnumHandler(SerializationHandler):
             cls = import_qualname(
                 data[SerializationKeys.MODULE], data[SerializationKeys.CLASS]
             )
+            if SerializationKeys.VALUE in data:
+                return cls(data[SerializationKeys.VALUE])
             return cls[data[SerializationKeys.NAME]]
-        except (ImportError, AttributeError, KeyError) as e:
+        except (ImportError, AttributeError, KeyError, ValueError, TypeError) as e:
+            member = data.get(SerializationKeys.NAME)
+            if SerializationKeys.VALUE in data:
+                member = f"({data[SerializationKeys.VALUE]!r})"
             raise DeserializationError(
-                f"Could not recreate enum {data[SerializationKeys.MODULE]}.{data[SerializationKeys.CLASS]}.{data.get(SerializationKeys.NAME)}: {e}"
+                f"Could not recreate enum {data[SerializationKeys.MODULE]}.{data[SerializationKeys.CLASS]}.{member}: {e}"
             ) from None
 
 
