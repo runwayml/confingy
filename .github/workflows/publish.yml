@@ -14,6 +14,8 @@ jobs:
 
   publish:
     needs: [test, lint, typecheck]
+    # Only the public repo publishes to PyPI; the private downstream skips this.
+    if: github.repository == 'runwayml/confingy'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

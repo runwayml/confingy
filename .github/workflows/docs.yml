@@ -51,6 +51,8 @@ jobs:
 
   deploy:
     needs: build
+    # Only the public repo deploys docs; the private downstream skips this.
+    if: github.repository == 'runwayml/confingy'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
