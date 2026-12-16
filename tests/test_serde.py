@@ -14,7 +14,7 @@ from typing import NamedTuple, Optional
 import pytest
 
 from confingy import Lazy, deserialize_fingy, serialize_fingy, track
-from confingy.exceptions import SerializationError
+from confingy.exceptions import DeserializationError, SerializationError
 from tests.conftest import (
     CollectionFingy,
     ComplexFingy,
@@ -94,6 +94,18 @@ class Priority(IntEnum):
 class Status(str, enum.Enum):
     ACTIVE = "active"
     INACTIVE = "inactive"
+
+
+class Permission(enum.Flag):
+    READ = enum.auto()
+    WRITE = enum.auto()
+    EXEC = enum.auto()
+
+
+class IntPermission(enum.IntFlag):
+    READ = 1
+    WRITE = 2
+    EXEC = 4
 
 
 @track
@@ -1206,6 +1218,48 @@ def test_enum_serialize_deserialize():
         assert deserialized is member
 
 
+def test_flag_combined_round_trip():
+    """Combined Flag values have no member name and must round-trip by value."""
+    combined = Permission.READ | Permission.WRITE
+    serialized = serialize_fingy(combined)
+    assert serialized["_confingy_value"] == combined.value
+    assert deserialize_fingy(serialized) == combined
+
+
+def test_intflag_combined_round_trip():
+    combined = IntPermission.READ | IntPermission.EXEC
+    deserialized = deserialize_fingy(serialize_fingy(combined))
+    assert deserialized == combined
+    assert type(deserialized) is IntPermission
+
+
+def test_flag_zero_round_trip():
+    for empty in (Permission(0), IntPermission(0)):
+        deserialized = deserialize_fingy(serialize_fingy(empty))
+        assert deserialized == empty
+        assert type(deserialized) is type(empty)
+
+
+def test_flag_in_collection_round_trip():
+    value = [Permission.READ | Permission.WRITE, Permission.EXEC]
+    assert deserialize_fingy(serialize_fingy(value)) == value
+
+
+def test_named_enum_members_keep_wire_format():
+    for member in (Permission.READ, IntPermission.WRITE, Color.RED):
+        serialized = serialize_fingy(member)
+        assert "_confingy_value" not in serialized
+        assert deserialize_fingy(serialized) is member
+
+
+def test_enum_invalid_value_raises_deserialization_error():
+    for member in (Color.RED, Permission.READ | Permission.WRITE):
+        serialized = serialize_fingy(member)
+        serialized["_confingy_value"] = "not a member value"
+        with pytest.raises(DeserializationError, match="Could not recreate enum"):
+            deserialize_fingy(serialized)
+
+
 @dataclass
 class ConfigWithEnum:
     color: Color
@@ -1277,6 +1331,70 @@ def test_enum_transpile():
     code = transpile_fingy(serialized)
     assert "Color.GREEN" in code
     assert "from tests.test_serde import Color" in code
+
+
+def test_flag_prettify():
+    """Test prettification of combined and empty Flag values."""
+    from confingy.fingy import prettify_fingy, prettify_serialized_fingy
+
+    combined = Permission.READ | Permission.WRITE
+    pretty_combined = prettify_fingy(combined)
+    if combined.name and "|" in combined.name:
+        assert (
+            pretty_combined
+            == "tests.test_serde.Permission.READ | tests.test_serde.Permission.WRITE"
+        )
+    else:
+        assert pretty_combined == f"tests.test_serde.Permission({combined.value!r})"
+
+    assert prettify_fingy(Permission(0)) == "tests.test_serde.Permission(0)"
+
+    # Explicit wire formats from both Python 3.11+ ("READ|WRITE") and Python 3.10 (None)
+    wire_named = serialize_fingy(combined)
+    wire_named["_confingy_name"] = "READ|WRITE"
+    assert (
+        prettify_serialized_fingy(wire_named)
+        == "tests.test_serde.Permission.READ | tests.test_serde.Permission.WRITE"
+    )
+    wire_unnamed = {**wire_named, "_confingy_name": None}
+    assert (
+        prettify_serialized_fingy(wire_unnamed)
+        == f"tests.test_serde.Permission({combined.value!r})"
+    )
+
+
+def test_flag_transpile():
+    """Test transpilation of combined and empty Flag values produces executable code."""
+    from confingy.fingy import transpile_fingy
+
+    for flag_val in (
+        Permission.READ | Permission.WRITE,
+        IntPermission.READ | IntPermission.EXEC,
+        Permission(0),
+        IntPermission(0),
+    ):
+        serialized = serialize_fingy(flag_val)
+        code = transpile_fingy(serialized)
+        namespace: dict[str, object] = {}
+        exec(code, namespace)
+        assert namespace["config"] == flag_val
+        assert type(namespace["config"]) is type(flag_val)
+
+    # Explicit wire formats from both Python 3.11+ ("READ|WRITE") and Python 3.10 (None)
+    wire_named = serialize_fingy(Permission.READ | Permission.WRITE)
+    wire_named["_confingy_name"] = "READ|WRITE"
+    code_named = transpile_fingy(wire_named)
+    assert "Permission.READ | Permission.WRITE" in code_named
+    ns_named: dict[str, object] = {}
+    exec(code_named, ns_named)
+    assert ns_named["config"] == Permission.READ | Permission.WRITE
+
+    wire_unnamed = {**wire_named, "_confingy_name": None}
+    code_unnamed = transpile_fingy(wire_unnamed)
+    assert f"Permission({(Permission.READ | Permission.WRITE).value!r})" in code_unnamed
+    ns_unnamed: dict[str, object] = {}
+    exec(code_unnamed, ns_unnamed)
+    assert ns_unnamed["config"] == Permission.READ | Permission.WRITE
 
 
 # ============================================================================
