@@ -26,10 +26,10 @@ from confingy.utils.imports import get_class_name, get_module_name, import_qualn
 logger = logging.getLogger(__name__)
 
 
-def _get_valid_init_params(cls: type[Any]) -> set[str]:
+def _get_valid_init_params(cls: type[Any]) -> set[str] | None:
     """Get the set of valid parameter names for a class's __init__ method.
 
-    Returns all parameter names except 'self', including **kwargs if present.
+    Returns all parameter names except 'self', or None if **kwargs is present.
     """
     sig = inspect.signature(cls.__init__)
     params = set()
@@ -55,6 +55,7 @@ def _filter_extra_kwargs(
     init_args: dict[str, Any],
     strict: bool,
     context_name: str,
+    valid_params: set[str] | None = None,
 ) -> dict[str, Any]:
     """Filter out extra kwargs that don't exist in the class signature.
 
@@ -63,6 +64,8 @@ def _filter_extra_kwargs(
         init_args: The kwargs to filter
         strict: If True, raise error on extra kwargs; if False, warn and filter
         context_name: Name to use in error/warning messages (e.g., "MyClass")
+        valid_params: Optional explicit set of valid parameter names to check
+            against instead of inspecting cls.__init__
 
     Returns:
         Filtered kwargs with extra keys removed
@@ -70,7 +73,8 @@ def _filter_extra_kwargs(
     Raises:
         DeserializationError: If strict=True and extra kwargs are found
     """
-    valid_params = _get_valid_init_params(cls)
+    if valid_params is None:
+        valid_params = _get_valid_init_params(cls)
 
     # If class accepts **kwargs, all params are valid
     if valid_params is None:
@@ -482,18 +486,15 @@ class LazyHandler(SerializationHandler):
             )
             actual_cls = getattr(cls, "_original_cls", cls)
 
-            config = {
-                k: context.deserialize(v)
-                for k, v in data.get(SerializationKeys.CONFIG, {}).items()
-            }
-
-            # Filter out extra kwargs that no longer exist in the class signature
-            config = _filter_extra_kwargs(
+            # Filter out extra kwargs before deserializing values so removed
+            # args with un-deserializable values don't fail in strict=False mode.
+            raw_config = _filter_extra_kwargs(
                 actual_cls,
-                config,
+                data.get(SerializationKeys.CONFIG, {}),
                 context.strict,
                 f"{data[SerializationKeys.MODULE]}.{data[SerializationKeys.CLASS]}",
             )
+            config = {k: context.deserialize(v) for k, v in raw_config.items()}
 
             return Lazy(
                 actual_cls, config, skip_validation=True, _skip_post_config_hook=True
@@ -542,18 +543,15 @@ class TrackedInstanceHandler(SerializationHandler):
             )
             actual_cls = getattr(cls, "_original_cls", cls)
 
-            init_args = {
-                k: context.deserialize(v)
-                for k, v in data[SerializationKeys.INIT].items()
-            }
-
-            # Filter out extra kwargs that no longer exist in the class signature
-            init_args = _filter_extra_kwargs(
+            # Filter out extra kwargs before deserializing values so removed
+            # args with un-deserializable values don't fail in strict=False mode.
+            raw_init_args = _filter_extra_kwargs(
                 actual_cls,
-                init_args,
+                data[SerializationKeys.INIT],
                 context.strict,
                 f"{data[SerializationKeys.MODULE]}.{data[SerializationKeys.CLASS]}",
             )
+            init_args = {k: context.deserialize(v) for k, v in raw_init_args.items()}
 
             # Use _create_tracked_instance to add tracking info to the instance
             # without globally modifying the class. This allows re-serialization
@@ -797,10 +795,14 @@ class CollectionHandler(SerializationHandler):
             cls = import_qualname(
                 data[SerializationKeys.MODULE], data[SerializationKeys.CLASS]
             )
-            fields = {
-                k: context.deserialize(v)
-                for k, v in data.get(SerializationKeys.FIELDS, {}).items()
-            }
+            raw_fields = _filter_extra_kwargs(
+                cls,
+                data.get(SerializationKeys.FIELDS, {}),
+                context.strict,
+                f"{data[SerializationKeys.MODULE]}.{data[SerializationKeys.CLASS]}",
+                valid_params=set(cls._fields),
+            )
+            fields = {k: context.deserialize(v) for k, v in raw_fields.items()}
             return cls(**fields)
         except (ImportError, AttributeError, KeyError, TypeError) as e:
             raise DeserializationError(
@@ -872,14 +874,22 @@ class DataclassHandler(SerializationHandler):
                 data[SerializationKeys.MODULE], data[SerializationKeys.CLASS]
             )
 
-            # Deserialize field values. init=False fields, which older versions
-            # serialized, are skipped since the constructor doesn't accept them.
+            # Filter out init=False fields (which older versions serialized)
+            # and extra kwargs before deserializing values so removed fields
+            # with un-deserializable values don't fail in strict=False mode.
             non_init = {f.name for f in dataclasses.fields(cls) if not f.init}
-            field_values = {
-                k: context.deserialize(v)
+            raw_fields = {
+                k: v
                 for k, v in data[SerializationKeys.FIELDS].items()
                 if k not in non_init
             }
+            raw_fields = _filter_extra_kwargs(
+                cls,
+                raw_fields,
+                context.strict,
+                f"{data[SerializationKeys.MODULE]}.{data[SerializationKeys.CLASS]}",
+            )
+            field_values = {k: context.deserialize(v) for k, v in raw_fields.items()}
 
             # Create the dataclass instance
             return cls(**field_values)

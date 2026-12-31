@@ -1056,6 +1056,341 @@ def test_no_warning_when_no_extra_kwargs():
     assert result.b == "custom"
 
 
+@dataclass
+class DataclassForStrictTest:
+    """Dataclass for testing strict/non-strict deserialization."""
+
+    name: str
+    value: int = 10
+
+
+def test_strict_deserialization_with_dataclass_raises_on_extra_kwargs():
+    """Test that strict=True raises DeserializationError on extra dataclass fields."""
+    from confingy.exceptions import DeserializationError
+
+    serialized = {
+        "_confingy_class": "DataclassForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_dataclass": True,
+        "_confingy_fields": {
+            "name": "test",
+            "value": 42,
+            "old_field": "removed",
+        },
+    }
+
+    with pytest.raises(DeserializationError) as exc_info:
+        deserialize_fingy(serialized, strict=True)
+
+    assert "old_field" in str(exc_info.value)
+    assert "no longer exist" in str(exc_info.value)
+
+
+def test_non_strict_deserialization_with_dataclass_warns_and_continues():
+    """Test that strict=False warns and ignores extra fields on dataclasses."""
+    import warnings
+
+    serialized = {
+        "_confingy_class": "DataclassForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_dataclass": True,
+        "_confingy_fields": {
+            "name": "test",
+            "value": 42,
+            "old_field": "removed",
+        },
+    }
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = deserialize_fingy(serialized, strict=False)
+
+    assert len(caught_warnings) == 1
+    assert "old_field" in str(caught_warnings[0].message)
+    assert "no longer exist" in str(caught_warnings[0].message)
+    assert result == DataclassForStrictTest(name="test", value=42)
+
+
+def test_non_strict_load_fingy_with_dataclass(tmp_path):
+    """Test that load_fingy(..., strict=False) ignores extra dataclass fields."""
+    import warnings
+
+    from confingy import load_fingy
+
+    serialized = {
+        "_confingy_class": "DataclassForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_dataclass": True,
+        "_confingy_fields": {
+            "name": "from_file",
+            "old_field": "removed",
+        },
+    }
+    config_file = tmp_path / "config.json"
+    config_file.write_text(json.dumps(serialized))
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = load_fingy(str(config_file), strict=False)
+
+    assert len(caught_warnings) == 1
+    assert "old_field" in str(caught_warnings[0].message)
+    assert result == DataclassForStrictTest(name="from_file", value=10)
+
+
+def test_dataclass_deserialization_preserves_non_init_and_clean_fields():
+    """Test that init=False fields and clean fields still work without warnings."""
+    import warnings
+
+    serialized = {
+        "_confingy_class": "WithDerivedField",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_dataclass": True,
+        "_confingy_fields": {
+            "a": 5,
+            "b": 10,
+        },
+    }
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = deserialize_fingy(serialized, strict=True)
+
+    assert len(caught_warnings) == 0
+    assert result == WithDerivedField(a=5)
+    assert result.b == 10
+
+
+class NamedTupleForStrictTest(NamedTuple):
+    """NamedTuple for testing strict/non-strict deserialization."""
+
+    name: str
+    value: int = 10
+
+
+def test_strict_deserialization_with_namedtuple_raises_on_extra_kwargs():
+    """Test that strict=True raises DeserializationError on extra namedtuple fields."""
+    from confingy.exceptions import DeserializationError
+
+    serialized = {
+        "_confingy_class": "NamedTupleForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_namedtuple": True,
+        "_confingy_fields": {
+            "name": "test",
+            "value": 42,
+            "old_field": "removed",
+        },
+    }
+
+    with pytest.raises(DeserializationError) as exc_info:
+        deserialize_fingy(serialized, strict=True)
+
+    assert "old_field" in str(exc_info.value)
+    assert "no longer exist" in str(exc_info.value)
+
+
+def test_non_strict_deserialization_with_namedtuple_warns_and_continues():
+    """Test that strict=False warns and ignores extra fields on namedtuples."""
+    import warnings
+
+    serialized = {
+        "_confingy_class": "NamedTupleForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_namedtuple": True,
+        "_confingy_fields": {
+            "name": "test",
+            "value": 42,
+            "old_field": "removed",
+        },
+    }
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = deserialize_fingy(serialized, strict=False)
+
+    assert len(caught_warnings) == 1
+    assert "old_field" in str(caught_warnings[0].message)
+    assert "no longer exist" in str(caught_warnings[0].message)
+    assert result == NamedTupleForStrictTest(name="test", value=42)
+
+
+def test_namedtuple_deserialization_preserves_clean_fields():
+    """Test that clean namedtuple deserialization works without warnings."""
+    import warnings
+
+    serialized = {
+        "_confingy_class": "NamedTupleForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_namedtuple": True,
+        "_confingy_fields": {
+            "name": "clean",
+        },
+    }
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = deserialize_fingy(serialized, strict=True)
+
+    assert len(caught_warnings) == 0
+    assert result == NamedTupleForStrictTest(name="clean", value=10)
+
+
+def test_non_strict_deserialization_with_dataclass_skips_unresolvable_removed_field():
+    """Removed dataclass fields are filtered before deserializing their values."""
+    import warnings
+
+    serialized = {
+        "_confingy_class": "DataclassForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_dataclass": True,
+        "_confingy_fields": {
+            "name": "test",
+            "value": 42,
+            "removed_obj": {
+                "_confingy_class": "DeletedClassThatNoLongerExists",
+                "_confingy_module": "tests.test_serde",
+                "_confingy_init": {},
+            },
+        },
+    }
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = deserialize_fingy(serialized, strict=False)
+
+    assert len(caught_warnings) == 1
+    assert "removed_obj" in str(caught_warnings[0].message)
+    assert result == DataclassForStrictTest(name="test", value=42)
+
+
+def test_non_strict_deserialization_with_namedtuple_skips_unresolvable_removed_field():
+    """Removed namedtuple fields are filtered before deserializing their values."""
+    import warnings
+
+    serialized = {
+        "_confingy_class": "NamedTupleForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_namedtuple": True,
+        "_confingy_fields": {
+            "name": "test",
+            "value": 42,
+            "removed_obj": {
+                "_confingy_class": "DeletedClassThatNoLongerExists",
+                "_confingy_module": "tests.test_serde",
+                "_confingy_init": {},
+            },
+        },
+    }
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = deserialize_fingy(serialized, strict=False)
+
+    assert len(caught_warnings) == 1
+    assert "removed_obj" in str(caught_warnings[0].message)
+    assert result == NamedTupleForStrictTest(name="test", value=42)
+
+
+class CustomNewAndInitForStrictTest:
+    """Class with variadic __new__ and explicit __init__."""
+
+    def __new__(cls, *args, **kwargs):
+        return super().__new__(cls)
+
+    def __init__(self, x: int):
+        self.x = x
+
+
+def test_non_strict_deserialization_with_custom_new_and_init():
+    """_get_valid_init_params uses __init__ when it is not object.__init__."""
+    import warnings
+
+    serialized = {
+        "_confingy_class": "CustomNewAndInitForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_init": {"x": 7, "removed_arg": "old"},
+    }
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = deserialize_fingy(serialized, strict=False)
+
+    assert len(caught_warnings) == 1
+    assert "removed_arg" in str(caught_warnings[0].message)
+    assert isinstance(result, CustomNewAndInitForStrictTest)
+    assert result.x == 7
+
+
+def test_non_strict_deserialization_with_builtin_lazy():
+    """Builtin lazy objects round-trip in both strict=True and strict=False."""
+    from confingy import lazy
+
+    for obj in (
+        lazy(dict)(a=1),
+        lazy(int)("42"),
+        lazy(float)("3.5"),
+        lazy(tuple)([1, 2]),
+    ):
+        for strict in (True, False):
+            restored = deserialize_fingy(serialize_fingy(obj), strict=strict)
+            assert restored.instantiate() == obj.instantiate()
+
+
+def test_non_strict_deserialization_with_lazy_skips_unresolvable_removed_field():
+    """Removed lazy kwargs are filtered before deserializing their values."""
+    import warnings
+
+    serialized = {
+        "_confingy_class": "CustomNewAndInitForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_lazy": True,
+        "_confingy_config": {
+            "x": 7,
+            "removed_obj": {
+                "_confingy_class": "DeletedClassThatNoLongerExists",
+                "_confingy_module": "tests.test_serde",
+                "_confingy_init": {},
+            },
+        },
+    }
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = deserialize_fingy(serialized, strict=False)
+
+    assert len(caught_warnings) == 1
+    assert "removed_obj" in str(caught_warnings[0].message)
+    assert result.instantiate().x == 7
+
+
+def test_non_strict_deserialization_with_tracked_skips_unresolvable_removed_field():
+    """Removed tracked init args are filtered before deserializing their values."""
+    import warnings
+
+    serialized = {
+        "_confingy_class": "CustomNewAndInitForStrictTest",
+        "_confingy_module": "tests.test_serde",
+        "_confingy_init": {
+            "x": 7,
+            "removed_obj": {
+                "_confingy_class": "DeletedClassThatNoLongerExists",
+                "_confingy_module": "tests.test_serde",
+                "_confingy_init": {},
+            },
+        },
+    }
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always")
+        result = deserialize_fingy(serialized, strict=False)
+
+    assert len(caught_warnings) == 1
+    assert "removed_obj" in str(caught_warnings[0].message)
+    assert isinstance(result, CustomNewAndInitForStrictTest)
+    assert result.x == 7
+
+
 # ============================================================================
 # Tests for deserialize-then-reserialize (untracked classes)
 # ============================================================================
